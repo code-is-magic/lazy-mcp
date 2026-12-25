@@ -2,7 +2,7 @@
 # Seeded by template-core: yours. Validated frontmatter (a flat YAML subset, one key per line).
 name: lazy-mcp
 summary: "Start stdio MCP servers only when a client first uses them"
-owner: "@Richard-Lynch"
+owner: "@code-is-magic/maintainers"
 stacks: [python]
 entrypoints: [make]
 ---

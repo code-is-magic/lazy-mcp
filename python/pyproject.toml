@@ -23,9 +23,9 @@ dependencies = [
 ]
 
 [project.urls]
-Documentation = "https://richard-lynch.github.io/lazy-mcp/"
-Repository = "https://github.com/Richard-Lynch/lazy-mcp"
-Changelog = "https://github.com/Richard-Lynch/lazy-mcp/blob/main/python/CHANGELOG.md"
+Documentation = "https://code-is-magic.github.io/lazy-mcp/"
+Repository = "https://github.com/code-is-magic/lazy-mcp"
+Changelog = "https://github.com/code-is-magic/lazy-mcp/blob/main/python/CHANGELOG.md"
 
 [dependency-groups]
 dev = [
