@@ -57,8 +57,8 @@ The first session starts the server once, to learn its answers. Later ones start
   leave `NODE_OPTIONS` and `NODE_PATH` out of the list, as they load code.
 
 Give the server's installed command, not `npx`: the
-[setup guide](https://richard-lynch.github.io/lazy-mcp/latest/setup/) says why, and
-[how it works](https://richard-lynch.github.io/lazy-mcp/latest/how-it-works/) covers the cache, what
+[setup guide](https://code-is-magic.github.io/lazy-mcp/latest/setup/) says why, and
+[how it works](https://code-is-magic.github.io/lazy-mcp/latest/how-it-works/) covers the cache, what
 happens when a server fails, and the limits.
 
 ## What it doesn't do
@@ -69,4 +69,4 @@ happens when a server fails, and the limits.
 
 ## Licence
 
-[MIT](https://github.com/Richard-Lynch/lazy-mcp/blob/main/LICENSE).
+[MIT](https://github.com/code-is-magic/lazy-mcp/blob/main/LICENSE).
