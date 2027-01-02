@@ -1,9 +1,37 @@
-# Python patterns (template-core)
+# The python stack (template-core)
 
 <!-- managed by template-core: updated with the template; put your own notes elsewhere in docs/. -->
 
-Patterns the python stack's strict config (Ruff `ALL`, Pyrefly, pytest `filterwarnings = error`)
-leads to, with the fix that passes the gate. Each comes from a real project's friction log.
+The python stack (`python/`): how to work in it, the rules for agents, then the patterns its strict
+config (Ruff `ALL`, Pyrefly, pytest `filterwarnings = error`) leads to, with the fix that passes the
+gate. Each pattern comes from a real project's friction log.
+
+## Working in it
+
+The package is `python/src/lazy_mcp/`, its tests `python/tests/`. Its targets start with
+`python-` (`make python-check` is its gate, part of `make check`), plus:
+
+```bash
+make test-on PYTHON=3.13 # tests on another interpreter of the support window
+make build               # sdist + wheel into python/dist/
+make python-docs  # docs with live reload; `make urls` prints the address
+```
+
+**The hooks are a convenience.** They run Ruff, Pyrefly and the other quick checks at each commit,
+and nothing at a push. `make check` and CI are the gate: `make python-types` is Pyrefly alone.
+
+**Release.** Each PR that changes the package adds a changelog fragment (`make fragment
+TYPE=fixed TEXT="..."`; `python/changelog.d/README.md` lists the types), or carries the
+`no-changelog` label. To release, `make release-pr` (on the host) opens or updates the one release
+PR, which bumps `[project].version` and writes the `python/CHANGELOG.md` section from the
+fragments. Merging it publishes to TestPyPI and PyPI (Trusted Publishing), tags the version and
+creates the GitHub release.
+
+## Rules for agents
+
+- Suppressions name the rule and give a reason (`# ruff: ignore[rule-name] why`); no `Any`, no
+  `cast`. Dependencies: `make python-add ARGS=<pkg>` (respects the cooldown), then commit
+  `python/uv.lock`. The patterns below cover typing and pydantic.
 
 ## Tuning the tool config
 
@@ -86,8 +114,33 @@ Ruff's `classmethod-decorators` lists only `pydantic.field_validator` (#7): a
 environment (tests can't read `os.environ`):
 
 ```bash
-make test ARGS="--hypothesis-profile=thorough"
+make python-test ARGS="--hypothesis-profile=thorough"
 ```
+
+## Some tests, or one test many times
+
+```bash
+make python-test ARGS="-k <name> -x"                           # by name; stop at the first failure
+make python-test ARGS="tests/<file>.py::<test> --count=50 -x"  # one test, 50 times
+make python-test ARGS="-m 'not slow and not live'"             # by marker
+```
+
+With `ARGS` typed after a test target (`python-test`, `test-on`, `test`), whatever it says, the
+coverage floor isn't applied, and the last line of a green run says so. Without `ARGS` it is, and in
+`make check` always.
+
+Coverage's data files last only as long as the run. For a report to browse, add
+`ARGS="--cov-report=html"`: it is written to `python/htmlcov/`. To add up several runs, give each of
+them `--cov-append`, the first too: they share `/tmp/.coverage`, which stays until you delete it.
+
+A test that measures coverage in a process it starts with a trimmed environment has to pass
+`COVERAGE_FILE` on, or the data ends up in that process's working directory and not in the report.
+pytest run without make isn't covered either: its files stay if it is stopped early.
+
+`--count=N` (pytest-repeat) makes N tests of each one picked, spread over the workers. Each gets
+fresh function-scoped fixtures; module- and session-scoped ones are shared as usual, the db stack's
+test database among them (each test's writes are rolled back). With `-x` the tests already running
+on other workers still finish. Add `-n 0` to run them one after another in one process.
 
 ## When `make test` fails
 
@@ -96,6 +149,36 @@ only the files missing lines. Under xdist with pytest-randomly, a test that depe
 side effect (a registry filled at import, structlog configured by an earlier test) fails only in
 some orders: rerun serially with the seed it printed (`ARGS="-n0 --randomly-seed=<n>"`) and
 reset the shared state in a fixture, as `fresh_structlog` does.
+
+`ImportPathMismatchError` naming the same path twice means pytest compared a file with itself and got
+a mismatch, which can happen for a moment on Docker's shared folders: run it again. If it keeps
+failing, look for two test files with the same module name.
+
+## The API check (libraries)
+
+`make api-check` (part of `make python-check`) runs griffe on the package against the newest `v*`
+tag and fails on a change that breaks callers. Two settings are yours:
+
+- **Scope.** By default the whole package is the API. If only some modules are (a package whose
+  real contract is its CLI or MCP tools, say), name them in `python/pyproject.toml`:
+
+  ```toml
+  [tool.devkit]
+  api = ["my_package.cli", "my_package.mcp_server"]
+  ```
+
+  Each entry must be a module of the package, and the list must not be empty.
+
+- **Declaring a break you mean.** griffe still lists the breaks, and the check passes when either:
+  - `[project].version` has a major above the tag's, which declares every break; or
+  - each broken object is named, by its dotted path, in a `breaking` or `removed` fragment
+    (`make fragment TYPE=breaking TEXT="..."`). The path is the module of the file griffe names,
+    then the object: `python/src/my_package/config.py:0: Defaults.__init__(backend):` is
+    `my_package.config.Defaults.__init__`. Name the object itself: a parent (`my_package.config`)
+    does not cover its members. While 0.x, the release PR moves the fragment into the CHANGELOG
+    section's Breaking or Removed group, where the name still counts.
+
+  A failure lists the breaks no fragment names.
 
 ## Module boundaries
 
@@ -131,9 +214,20 @@ KIND=integration NAME=weather`): the port to one other system, and no interface 
   kind of failure (not found, unavailable, rejected) over the template's taxonomy in
   `src/<package>/outbound/errors.py`. Features import only this, so `depends_on` lists it.
 - `adapters/http.py`: the port over httpx2, through the template's `outbound/http.py`
-  (`make_client`: a timeout on every client; `translate`: httpx2's failures and unreadable
-  answers as the port's errors). `settings.py` reads its base URL and credential from
-  `<PACKAGE>_<NAME>_*`.
+  (`make_client`: a timeout on every client; `path_segment`: an id as one segment of a path, or the
+  port's not-found error for one that can't be, such as an empty id or `..`; `translate`: httpx2's
+  failures and unreadable answers as the port's errors, also from a task group inside it).
+  `settings.py` reads its base URL and credential from `<PACKAGE>_<NAME>_*`; a base URL that can't
+  be used stops the app with a message that names the field, not the value (`BaseUrl`). Write an `@`
+  after its host as `%40`. Don't read settings inside a Logfire span: it records the value too.
+- `translate`'s messages have the method, the host, the status or kind of failure and the invalid
+  fields, never the rest of the URL or a value of the answer. httpx2's or pydantic's own error,
+  which can quote both, is in the error's `__context__`; tracebacks, logs and traces leave it out.
+- HTTPS is verified against the system's CA certificates, which the production image installs
+  (`python/Dockerfile`, which is not built without them): no `SSL_CERT_FILE` is needed. For a
+  private CA, build an image on it that, as root, copies the CA to
+  `/usr/local/share/ca-certificates/<name>.crt` and runs `update-ca-certificates`, then goes back to
+  `USER 10001:10001`.
 - `registry.py` builds the adapter at startup and passes it to the features that use it: a missing
   credential fails startup. There is no fallback to a fake, in any environment.
 - Tests: `fakes.py` (tests only), `contract.py` (what every implementation must do, a subclass of
@@ -155,6 +249,79 @@ from `tests/live.py`: without the variable the test is skipped, and the summary 
 Fakes are for tests only. In the app a credential is a `Settings` field with no default, so a
 missing one fails at startup, never by quietly using a fake.
 
+## Error traces leave out local variables (apps)
+
+An error's trace has each frame's file, line and function, and the message, but no local variables:
+they can hold tokens and personal data. That covers what structlog logs (JSON or console, in the
+app, a command or the worker), what goes to Logfire, and a command that crashes. Importing
+`observability.py` does it, so the app, `cli.py` and `worker.py` import it before your modules. What
+can still show a value:
+
+- The exception's own message and notes, and what you log yourself. pydantic's message quotes the
+  input, and for a missing setting everything it had read, a `SecretStr`'s text too. So give every
+  settings class `hide_input_in_errors=True` in its `model_config`, as the template's have.
+- A pydantic error's data, which Logfire records in a span and in `logfire.exception()`: it has the
+  input whatever the class says. So read settings at startup, outside a span, as the template does.
+- A value written in the source: the console and a crash quote the lines around the error.
+- FastAPI's debug page (`FastAPI(debug=True)`, which the template never sets).
+- structlog configured by you: your call replaces these defaults, and one made before the import
+  keeps structlog's own. Use `structlog.configure()`: after the import, `configure_once()` only warns.
+- Code that starts another way, such as a script that imports a service, or a migration: import
+  `observability` first there.
+
+## Traces, metrics and logs: what leaves the machine (apps)
+
+By default the server sends its traces (your log lines are in them), metrics and logs as soon as its
+environment names somewhere to send them. Any one of these is enough:
+
+- a Logfire token (`LOGFIRE_TOKEN`), an API key (`LOGFIRE_API_KEY`), or a credentials file saved in
+  `.logfire/` (`LOGFIRE_CREDENTIALS_DIR` names another directory);
+- `OTEL_EXPORTER_OTLP_ENDPOINT`, or the `_TRACES_`, `_METRICS_` or `_LOGS_` one for that signal
+  alone, unless `OTEL_TRACES_EXPORTER` (or `METRICS`, `LOGS`) is something other than `otlp`;
+- `LOGFIRE_FLEET`, if you installed Logfire's `fleet` extra: it reports to a Fleet server.
+
+To keep everything on the machine:
+
+- **For the project**, in `main.py`:
+  `observability.configure(service=SERVICE, level=settings.log_level, export_telemetry=False)`.
+- **For one environment** (a deployment, CI, your shell): `LAZY_MCP_EXPORT_TELEMETRY=false`.
+  The variable wins over the code, so a project can keep everything local and let one deployment
+  send with `true`. `true`, `1`, `yes`, `y`, `on` and `t` mean yes, `false`, `0`, `no`, `n`, `off` and
+  `f` mean no, in upper or lower case. Any other value stops the app at startup.
+
+Only sending stops: the console and JSON logs, spans and error handling stay as they are.
+Commands and the worker send nothing unless your code calls `observability.configure()` in them:
+pass it `export_telemetry=False` there too.
+
+**A test run never sends**, live tests included, whatever its environment has. `python/conftest.py`,
+which pytest loads before anything else of yours, turns export off for the run, its workers and the
+processes a test starts, and turns Logfire's pytest plugin off, so `pytest --logfire` does nothing.
+There is no switch to allow it. To check telemetry in a test, use an in-memory exporter or Logfire's
+`capfire` fixture. What still sends is what you tell to, in code or on the command line:
+
+- a `logfire.configure()` or an exporter of your own that says so (the last paragraph of this
+  section), or a test that sets the variables above again or starts a process without them;
+- pytest told to leave `python/conftest.py` out (`--noconftest`, `--confcutdir`), given tests outside
+  `python/`, or run under `opentelemetry-instrument`.
+
+One case isn't deliberate: pytest started in the repo's root without a path finds `python/conftest.py`
+only after Logfire's plugin has started, so with `--logfire`, or a `LOGFIRE_TOKEN` in CI, it sends a
+trace of the run. Use `make test`, or give it a path.
+
+The switch covers what is configured after it is read: the variable when `observability.py` is
+imported, which the server, `cli.py` and `worker.py` do before your modules, and
+`export_telemetry=False` when `observability.configure()` runs. Logfire set up before that (in the
+package's `__init__.py`, say) keeps sending. Changing the switch in a running process isn't
+supported: restart it.
+
+A `logfire.configure()` of your own, after that, obeys the switch too. What you pass to it wins,
+though: `send_to_logfire=True` sends to Logfire, and an exporter you add sends where it says. Logfire's
+managed variables, if you use them, are still fetched with the API key.
+
+Two things that you can turn on record the URL of every request to another system, so also a token
+or personal data in it: standard logging at `INFO` (`httpx2` logs it whole, with a password), and
+`logfire.instrument_httpx()` (without the user name and password, but with the path and query).
+
 ## Background jobs (the `worker` interface)
 
 `worker` needs the db stack: the queue is procrastinate's, in Postgres (its tables are an Alembic
@@ -163,11 +330,40 @@ the procrastinate app: it adds every module's `adapters/tasks.py` `blueprint`, n
 module (`hello:archive`), and a `ping` task. The compose `worker` service runs it from dev's
 venv, restarting until `make setup` has installed it and reloading on every change under `src/`.
 
+What restarts it: the service has no Docker restart policy, which would bring it back after a Docker
+restart without `dev` (D226). Its command runs `watchfiles` under `.devcontainer/supervise.sh`, which
+starts it again two seconds after it exits non-zero (and ends the old worker first), and ends the
+service when it exits cleanly. If only the Python worker crashes, `watchfiles` stays up and nothing
+restarts the worker until you save a file under `src/`; `make worker-ping` times out meanwhile. A
+stopped service comes back with `make down up`.
+
 - A task is thin: it builds the real adapters and calls a plain function over ports, which the
   tests run with fakes. Its arguments are JSON (pass ids and ISO strings, not models).
+- Pass a job the ID of a row, not the data in it: arguments stay readable in the queue's table. The
+  log leaves them out, at every level and in the extra fields (`observability.py` does it), and keeps
+  the job's name, ID, status, duration and error. To see a job's arguments, look up its ID:
+  `SELECT args FROM procrastinate_jobs WHERE id = ...`. What a task returns is logged when it
+  succeeds, and its locks are in the extra fields, so keep private values out of both. An error's own
+  message is logged too, and `procrastinate defer` and `procrastinate shell` print arguments to
+  whoever runs them.
 - The service never sees procrastinate: it hands work to a queue port (`ports/outbound.py`),
   implemented by deferring the task (`adapters/tasks.py`).
 - The app opens the procrastinate app in its lifespan, so routes can defer jobs.
 - Tests never reach the real queue: `python/conftest.py` puts the worker on an in-memory
   connector for every test; the `jobs` fixture is it (what was deferred, and a worker to run it).
+  The exception is the template's own `tests/test_worker.py`: two of its tests, of the queue's
+  migrations and of the worker's log, use a queue in a new, empty Postgres database of their own.
 - `make worker-ping` defers `ping` and waits for this checkout's worker to finish it.
+
+## Files without an ownership header
+
+Every other file of this stack says in its first lines whose it is ([core.md](core.md) has the words).
+These can't say it themselves:
+
+| Files | Owner | Why there is no header |
+| --- | --- | --- |
+| `.mcp.json` | owned | JSON has no comments |
+| `python/.python-version` | owned | one version, read by several tools |
+| `python/src/*/py.typed` | owned | an empty marker file |
+| `python/scaffold/*/src/**`, `python/scaffold/*/tests/**` | owned | `make module` would copy it into your module; each kind's `copier.yml` has it |
+| `python/src/*/modules/hello/**`, `python/tests/modules/hello/**` | example | generated from the scaffold; updated while the example is on, removed by `make example-off` |

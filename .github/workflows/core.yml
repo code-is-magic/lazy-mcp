@@ -1,6 +1,6 @@
 # managed by template-core: the core's gate. Each stack has its own caller (.github/workflows/<stack>.yml)
 # and its own required checks (.github/rulesets/ci-<stack>.json); the logic lives in
-# code-is-magic/workflows-python, called by exact tag (OD-6).
+# code-is-magic/workflows-python, called by commit (D223).
 name: core
 on:
   pull_request:
@@ -15,7 +15,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   core:
-    uses: code-is-magic/workflows-python/.github/workflows/python.yml@v4.0.2
+    uses: code-is-magic/workflows-python/.github/workflows/python.yml@f82054a6db7b35abf845e0b99a8f5e5c5cf03910 # v4.0.2
     # The ceiling for the called jobs: each keeps only what it needs, and only the image-cache job
     # (pushes to main; the core's caller owns it) writes packages.
     permissions:
