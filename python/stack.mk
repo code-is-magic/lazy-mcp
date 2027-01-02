@@ -1,10 +1,12 @@
 # managed by template-core: the python stack's targets. The root Makefile includes every */stack.mk;
-# this one feeds the aggregates (`make setup`, `lint`, `check`, `fix`, `test`, `audit`, `upgrade`).
+# this one feeds the composites (`make setup`, `lint`, `check`, `fix`, `test`, `audit`, `upgrade`).
 # Stack-internal targets are `python-*`; lifecycle and CI verbs keep their plain names.
-HOST_TARGETS += release-pr
+HOST_TARGETS += release-pr release-pr-dry-run
 
-release-pr: ## host: open or update the one release PR (release/next, rebuilt from origin/main) from python/changelog.d/: [ARGS=--dry-run]
-	@python3 tools/dev.py dk release pr --lock "uv lock --directory python" $(ARGS)
+release-pr: ## host: open or update the one release PR from python/changelog.d/
+release-pr-dry-run: ## host: preview the release PR from python/changelog.d/
+release-pr release-pr-dry-run:
+	@python3 tools/dev.py --with-args dk release pr --lock "uv lock --directory python" $(if $(filter release-pr-dry-run,$@),--dry-run)
 
 ifeq ($(IN_DEVCONTAINER),1)
 UV := uv --directory python
@@ -22,21 +24,32 @@ STACK_CHECK_CORE += python-fragments
 .PHONY: python-upgrade
 .PHONY: python-add test-on test-live
 
+# Compiled as they are installed: Python writes no bytecode in the devcontainer (the image's
+# PYTHONDONTWRITEBYTECODE keeps it out of the checkout), so otherwise every run would compile the
+# dependencies again. A flag here, not UV_COMPILE_BYTECODE: with that, each `uv run` checks every
+# installed file (https://github.com/Richard-Lynch/template-core/issues/313).
 python-setup: ## python: install dependencies (creates/refreshes python/uv.lock; CI's UV_LOCKED=1 fails a stale one)
-	$(UV) sync --all-groups
+	$(UV) sync --all-groups --compile-bytecode
 
 python-check: python-lint python-types python-test python-docs-build api-check ## python: the stack's gate (CI's python job)
 
 python-lint: ## python: its prek hooks (ruff, import rules, ...) over python/, ast-grep rule tests, deptry
-	prek run --all-files python/
+	python3 make/prek_lint.py python/
 	$(UV) run ast-grep test --skip-snapshot-tests
 	$(UV) run deptry src
 
 python-types: ## python: pyrefly
 	$(UV) run pyrefly check
 
-python-test: ## python: pytest + coverage; extra pytest args: ARGS="-k hello -x"
-	$(UV) run pytest $(ARGS)
+# With ARGS, coverage is measured but not held to the floor (FLOOR_OFF: make/core.mk).
+PYTEST = pytest $(if $(FLOOR_OFF),--cov-fail-under=0) $(ARGS)
+# Each run's coverage data goes in a new directory, removed at the end: a run stopped early (`-x`)
+# leaves data files behind, and pytest-cov deletes those beside its own, a running run's too. Not with
+# `--cov-append`, which adds to the last run's data. `|| true`: the tests' exit status stands.
+OWN_COVERAGE = $(if $(findstring --cov-append,$(ARGS)),,data=$$(mktemp -d /tmp/coverage.XXXXXX); trap 'rm -rf "$$data" || true' EXIT; COVERAGE_FILE="$$data/.coverage")
+python-test: ## python: pytest + coverage; with pytest's arguments, no coverage floor: ARGS="-k <name> -x"; one test 50 times: ARGS="<test id> --count=50"
+	$(OWN_COVERAGE) $(UV) run $(PYTEST)
+	$(FLOOR_NOTE)
 
 test-live: ## python: only the live tests (real services, credentials from the environment): [ARGS=...]
 	$(UV) run pytest -m live --no-cov $(ARGS) || test $$? -eq 5 # 5: no live tests (yet)
@@ -57,7 +70,8 @@ python-add: ## python: add dependencies inside the cooldown: ARGS="httpx2" or AR
 
 test-on: ## python: tests on another interpreter in its own venv: PYTHON=3.13 [ARGS=...]
 	$(if $(PYTHON),,$(error PYTHON is required, e.g. make test-on PYTHON=3.13))
-	UV_PROJECT_ENVIRONMENT=/tmp/venv-$(PYTHON) $(UV) run --locked --all-groups --python $(PYTHON) pytest $(ARGS)
+	$(OWN_COVERAGE) UV_LINK_MODE=copy UV_PROJECT_ENVIRONMENT=/tmp/venv-$(PYTHON) $(UV) run --locked --all-groups --python $(PYTHON) $(PYTEST)
+	$(FLOOR_NOTE)
 
 .PHONY: build api-check fragment python-fragments
 build: ## python: sdist + wheel into python/dist/
@@ -77,9 +91,14 @@ fragment: export FRAGMENT_TEXT := $(value TEXT)
 # The PR gate for changelog fragments (in `make check-core`, which CI runs with the full history):
 # a shipped change needs a fragment (or the `no-changelog` label); the version and the CHANGELOG
 # move only in the release PR. A repo never pushed has no origin/main to compare with.
+# On a detached HEAD dk asks GitHub before it compares anything. Outside CI, a commit of origin/main
+# with a clean tree has nothing to compare, so dk isn't run and no login is needed.
 python-fragments: ## python: changelog fragments against origin/main (CI's core job; `make fragment` adds one)
-	@if git rev-parse --quiet --verify origin/main > /dev/null; then dk release check-fragments; \
-	else echo "python-fragments: no origin/main to compare with yet: not checked"; fi
+	@if ! git rev-parse --quiet --verify origin/main > /dev/null; then \
+		echo "python-fragments: no origin/main to compare with yet: not checked"; \
+	elif [ -z "$${CI:-}" ] && git merge-base --is-ancestor HEAD origin/main && s=$$(git status --porcelain --untracked-files=all) && [ -z "$$s" ]; then \
+		echo "python-fragments: ok, nothing here that isn't on origin/main"; \
+	else dk release check-fragments; fi
 
 .PHONY: python-docs python-docs-build docs-deploy
 python-docs: ## python: docs with live reload on :8001; `make urls` for the address

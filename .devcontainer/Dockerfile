@@ -36,7 +36,7 @@ RUN apt-get update \
 # renovate: datasource=pypi depName=prek
 ARG PREK_VERSION=0.5.11
 # renovate: datasource=pypi depName=copier
-ARG COPIER_VERSION=9.19.1
+ARG COPIER_VERSION=9.19.2
 # renovate: datasource=pypi depName=typos
 ARG TYPOS_VERSION=1.52.2
 # renovate: datasource=pypi depName=zizmor
@@ -86,9 +86,9 @@ RUN case "${TARGETARCH}" in \
 # devkit-core (`dk`), the versioned behaviour every make target calls, pinned by commit: a SHA is
 # fully cached, a tag re-resolves the remote on every run (S5). The host's `make repo-check|apply`
 # reads this same pin (tools/dev.py), so it lives here only.
-# renovate: datasource=git-tags depName=Richard-Lynch/devkit-core packageName=https://github.com/Richard-Lynch/devkit-core version=v0.8.1
-ARG DEVKIT_CORE_REF=94823e38cf8bdd73d18a40b61b6c4bfb26327cd8
-RUN uv tool install "git+https://github.com/Richard-Lynch/devkit-core@${DEVKIT_CORE_REF}#subdirectory=python" \
+# renovate: datasource=git-tags depName=code-is-magic/devkit-core packageName=https://github.com/code-is-magic/devkit-core version=v0.12.0
+ARG DEVKIT_CORE_REF=8836e6c4a3ba071d935b642c8c90cd3c6cb2f435
+RUN uv tool install "git+https://github.com/code-is-magic/devkit-core@${DEVKIT_CORE_REF}#subdirectory=python" \
     && dk --version
 # The bind-mounted checkout belongs to another uid in CI; git must still work in it. Any uid may
 # create the venv and install extra interpreters (`make test-on`). Passwordless sudo is the devcontainer
@@ -96,13 +96,13 @@ RUN uv tool install "git+https://github.com/Richard-Lynch/devkit-core@${DEVKIT_C
 RUN git config --system safe.directory '*' \
     && useradd --create-home --uid 1000 --shell /bin/bash dev \
     && echo 'dev ALL=(root) NOPASSWD:ALL' > /etc/sudoers.d/dev && chmod 0440 /etc/sudoers.d/dev \
-    && mkdir -p /opt/venv /cache/uv /cache/pnpm \
-    && chmod 1777 /opt/venv /cache/uv /cache/pnpm /opt/uv-python /opt/uv-python/.temp
+    && mkdir -p /opt/venv /opt/ansible-venv /uv/cache /cache/pnpm \
+    && chmod 1777 /opt/venv /opt/ansible-venv /uv/cache /cache/pnpm /opt/uv-python /opt/uv-python/.temp
 # The venv and every cache live outside the checkout, so any uid can run the gate in it.
 ENV IN_DEVCONTAINER=1 \
     UV_PROJECT_ENVIRONMENT=/opt/venv \
-    UV_CACHE_DIR=/cache/uv \
-    UV_LINK_MODE=copy \
+    UV_CACHE_DIR=/uv/cache \
+    UV_LINK_MODE=hardlink \
     PATH=/opt/venv/bin:$PATH \
     PYTHONDONTWRITEBYTECODE=1 \
     RUFF_CACHE_DIR=/tmp/ruff-cache \

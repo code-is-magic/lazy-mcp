@@ -1,5 +1,5 @@
 # managed by template-core: the python stack's gate (its required checks: .github/rulesets/ci-python.json).
-# The logic lives in code-is-magic/workflows-python, called by exact tag (OD-6).
+# The logic lives in code-is-magic/workflows-python, called by commit (D223).
 name: python
 on:
   pull_request:
@@ -12,7 +12,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   python:
-    uses: code-is-magic/workflows-python/.github/workflows/python.yml@v4.0.2
+    uses: code-is-magic/workflows-python/.github/workflows/python.yml@f82054a6db7b35abf845e0b99a8f5e5c5cf03910 # v4.0.2
     # The ceiling the called workflow declares (its image-cache job writes packages); with
     # `image: false` that job never runs here, and every job that does keeps read-only tokens.
     permissions:
